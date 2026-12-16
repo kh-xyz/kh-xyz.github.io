@@ -47,11 +47,14 @@ async function openTicket(key,origin,ticket) {
   } catch {}
 }
 function github(token,path,data) {
-  return fetch('https://api.github.com' + path,{
-    method:data ? 'PUT' : 'GET', redirect:'manual',
-    headers:{Authorization:'Bearer '+token,'User-Agent':'kh-xyz-blog','Content-Type':'application/json','Cache-Control':'no-cache'},
-    body:data ? JSON.stringify(data) : undefined
-  });
+  const headers = {Authorization:'Bearer '+token,'User-Agent':'kh-xyz-blog'};
+  const options = {headers};
+  if (data) {
+    headers['Content-Type'] = 'application/json';
+    options.method = 'PUT';
+    options.body = JSON.stringify(data);
+  }
+  return fetch('https://api.github.com' + path,options);
 }
 export default {
   async fetch(request,env) {
@@ -86,7 +89,10 @@ export default {
         if (!exchange.ok || !access_token) return fail('GitHub login failed. Try signing in again.',403);
         step = 'checking your GitHub account';
         const user = await github(access_token,'/user');
-        if (!user.ok || (await user.json()).id !== 138437225) return fail('Only kh-xyz can publish.',403);
+        if (!user.ok) return fail('Account check returned HTTP '+user.status,403);
+        step = 'reading the GitHub identity';
+        const account = await user.json();
+        if (account.id !== 138437225) return fail('Only kh-xyz can publish.',403);
         step = 'starting your session';
         const expires = Date.now()+1000*Math.min(28800,expires_in || 28800);
         return reply({ticket:await seal(key,origin,access_token,expires),expires});
@@ -128,8 +134,9 @@ export default {
       if (!saved.ok) return fail('GitHub rejected the change ('+saved.status+'). Check repository access.',saved.status);
       const result = await saved.json();
       return reply({posts:next,id,previous:sha,sha:result.content.sha});
-    } catch {
-      return fail('Worker error while '+step+'. Check GitHub before retrying.',502);
+    } catch (error) {
+      const kind = error instanceof TypeError ? 'Type error' : error instanceof ReferenceError ? 'Reference error' : 'Worker error';
+      return fail(kind+' while '+step+'. Check GitHub before retrying.',502);
     }
   }
 };
