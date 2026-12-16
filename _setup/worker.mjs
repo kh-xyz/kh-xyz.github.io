@@ -1,43 +1,129 @@
-// Cloudflare Worker for the GitHub App authorization code exchange.
-// The browser creates the PKCE challenge and checks the state on return.
-const origin = 'https://kh-xyz.github.io';
-const headers = {
-  'Access-Control-Allow-Origin': origin,
-  'Access-Control-Allow-Methods': 'POST',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'Cache-Control': 'no-store',
-  'Vary': 'Origin'
-};
+// Cloudflare bindings: CLIENT_ID (text), CLIENT_SECRET (secret).
+const live = 'https://kh-xyz.github.io';
+const test = 'https://kalle-blog-auth.kalle-aleksis-heinonen.workers.dev';
+const repo = 'kh-xyz/kh-xyz.github.io';
+const version = 'a79684cfef0a779805817767f4e432b58568430e';
+const utf8 = new TextEncoder();
+const decode = new TextDecoder();
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+function base64(data) {
+  let binary = '';
+  for (const byte of data) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+async function preview(path) {
+  if (path === '/') return Response.redirect(test + '/Blog.html', 302);
+  if (path === '/index.html') return Response.redirect(live + '/', 302);
+  if (!['/editor.html','/Blog.html','/editor.js','/cms.js','/blog.js','/reader.js',
+        '/styles/main.css','/styles/blog.css','/posts.json'].includes(path)) return new Response(null,{status:404});
+  const ref = path === '/posts.json' ? 'cms-test' : version;
+  const data = await fetch('https://raw.githubusercontent.com/' + repo + '/' + ref + path);
+  const type = {html:'text/html',css:'text/css',js:'text/javascript',json:'application/json'}[path.split('.').pop()];
+  return new Response(data.body, {status:data.status, headers:{
+    'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY',
+    'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'
+  }});
+}
 
+// Encrypted bearer tickets only work at this API, for their original origin.
+async function keyFor(secret) {
+  const digest = await crypto.subtle.digest('SHA-256',utf8.encode('kh.blog.session.v2:' + secret));
+  return crypto.subtle.importKey('raw',digest,'AES-GCM',false,['encrypt','decrypt']);
+}
+async function seal(key,origin,token,expires) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf8.encode(origin)},
+    key,utf8.encode(JSON.stringify({token,expires})));
+  return base64([...iv,...new Uint8Array(cipher)]);
+}
+async function openTicket(key,origin,ticket) {
+  try {
+    if (!ticket || ticket.length > 4096) return;
+    const value = bytes(ticket);
+    const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:value.slice(0,12),additionalData:utf8.encode(origin)},
+      key,value.slice(12));
+    const {token,expires} = JSON.parse(decode.decode(plain));
+    if (expires > Date.now()) return token;
+  } catch {}
+}
+function github(token,path,data) {
+  return fetch('https://api.github.com' + path,{
+    method:data ? 'PUT' : 'GET', redirect:'error', cache:'no-store',
+    headers:{Authorization:'Bearer '+token,'User-Agent':'kh-xyz-blog','Content-Type':'application/json'},
+    body:data ? JSON.stringify(data) : undefined
+  });
+}
 export default {
-  async fetch(request, env) {
-    if (request.headers.get('Origin') !== origin) return new Response(null, {status:403});
-    if (request.method === 'OPTIONS') return new Response(null, {status:204, headers});
-    if (request.method !== 'POST' || request.headers.get('Content-Type') !== 'application/json') {
-      return new Response(null, {status:400, headers});
-    }
-    const fail = () => new Response(null, {status:403, headers});
+  async fetch(request,env) {
+    const {pathname} = new URL(request.url);
+    if (request.method === 'GET') return preview(pathname);
+    const origin = request.headers.get('Origin');
+    if (origin !== live && origin !== test) return new Response(null,{status:403});
+    const branch = origin === live ? 'main' : 'cms-test';
+    const headers = {'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST',
+      'Access-Control-Allow-Headers':'Content-Type','Cache-Control':'no-store','Vary':'Origin'};
+    const reply = (data,status=200) => Response.json(data,{headers,status});
+    const fail = (error,status=400) => reply({error},status);
+    if (request.method === 'OPTIONS') return new Response(null,{status:204,headers});
+    if (request.method !== 'POST' || request.headers.get('Content-Type') !== 'application/json' ||
+        !['/exchange','/read','/write'].includes(pathname)) return fail('Invalid request.');
+    if (!env.CLIENT_SECRET || !env.CLIENT_ID) return fail('Missing Worker configuration.',503);
     try {
-      const {code, verifier} = await request.json();
-      if (typeof code !== 'string' || !code || code.length > 256 ||
-          typeof verifier !== 'string' || !/^[0-9a-f]{64}$/.test(verifier)) return fail();
-      const response = await fetch('https://github.com/login/oauth/access_token', {
-        method: 'POST',
-        headers: {Accept:'application/json','Content-Type':'application/json'},
-        body: JSON.stringify({
-          client_id: env.CLIENT_ID, client_secret: env.CLIENT_SECRET,
-          redirect_uri: origin + '/editor.html', code, code_verifier: verifier
-        })
-      });
-      const {access_token} = await response.json();
-      if (!response.ok || !access_token) return fail();
-      const user = await fetch('https://api.github.com/user', {
-        headers:{Authorization: 'Bearer ' + access_token, 'User-Agent':'kh-xyz-blog'}
-      });
-      if (!user.ok || (await user.json()).id !== 138437225) return fail();
-      return Response.json({access_token}, {headers});
+      const key = await keyFor(env.CLIENT_SECRET);
+      const input = await request.json();
+      if (pathname === '/exchange') {
+        const {code,verifier} = input;
+        if (typeof code !== 'string' || !code || code.length > 256 ||
+            typeof verifier !== 'string' || !/^[0-9a-f]{64}$/.test(verifier)) return fail('Invalid login.');
+        const exchange = await fetch('https://github.com/login/oauth/access_token',{
+          method:'POST', headers:{Accept:'application/json','Content-Type':'application/json'},
+          body:JSON.stringify({client_id:env.CLIENT_ID,client_secret:env.CLIENT_SECRET,
+            redirect_uri:origin+'/editor.html',code,code_verifier:verifier})
+        });
+        const {access_token,expires_in} = await exchange.json();
+        if (!exchange.ok || !access_token) return fail('GitHub login failed. Try signing in again.',403);
+        const user = await github(access_token,'/user');
+        if (!user.ok || (await user.json()).id !== 138437225) return fail('Only kh-xyz can publish.',403);
+        const expires = Date.now()+1000*Math.min(28800,expires_in || 28800);
+        return reply({ticket:await seal(key,origin,access_token,expires),expires});
+      }
+      const token = await openTicket(key,origin,input.session);
+      const expired = () => fail('Session expired. Sign in again before publishing.',401);
+      if (!token) return expired();
+      const path = '/repos/'+repo+'/contents/posts.json';
+      const source = await github(token,path+'?ref='+branch);
+      if (source.status === 401) return expired();
+      if (!source.ok) return fail('GitHub could not load posts ('+source.status+').',source.status);
+      const {content,sha} = await source.json();
+      if (!content || !sha) return fail('Could not read the full archive. Check the GitHub file size limit.',422);
+      const posts = JSON.parse(decode.decode(bytes(content)));
+      if (pathname === '/read') return reply({posts,sha});
+      const {original,post} = input;
+      if (!original && !post) return fail('Choose a post first.');
+      if (post && (!['title','date','body'].every(k => typeof post[k] === 'string' && post[k].trim()) ||
+          !/^\d{4}-\d\d-\d\d$/.test(post.date) || !Number.isFinite(Date.parse(post.date)))) return fail('Check title, date and body.');
+      const id = original ? original.id : post.title.toLowerCase().normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,90) || crypto.randomUUID();
+      const latest = posts.find(p => p.id === id);
+      if (!original && latest) return fail('This post link already exists. Choose a different title.',409);
+      if (original && (!latest || ['title','date','body'].some(k => latest[k] !== original[k]))) {
+        return fail('Post changed on GitHub. Copy your draft before reloading and discarding the old draft.',409);
+      }
+      const next = posts.filter(p => p.id !== id);
+      if (post) next.unshift({id,date:post.date,title:post.title.trim(),body:post.body});
+      next.sort((a,b) => b.date.localeCompare(a.date));
+      const data = utf8.encode(JSON.stringify(next,null,2)+'\n');
+      if (data.length > 1000000) return fail('Archive too large. Split the file before publishing.');
+      const action = !post ? 'Delete' : original ? 'Update' : 'Publish';
+      const saved = await github(token,path,{branch,sha,content:base64(data),
+        message:action+' blog post: '+(post || original).title});
+      if (saved.status === 401) return expired();
+      if (saved.status === 409) return fail('Newer commit detected. Reload and review before retrying.',409);
+      if (!saved.ok) return fail('GitHub rejected the change ('+saved.status+'). Check repository access.',saved.status);
+      const result = await saved.json();
+      return reply({posts:next,id,previous:sha,sha:result.content.sha});
     } catch {
-      return fail();
+      return fail('Could not confirm the result. Check GitHub before retrying.',502);
     }
   }
 };
