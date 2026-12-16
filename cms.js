@@ -114,7 +114,8 @@ async function readPosts() {
 }
 async function commit(original, post) {
   if (!session) throw Error('Sign in to GitHub first. No changes were published.');
-  const result = await request('write', {original, post});
+  const images = await blogImages.attachments(post, original);
+  const result = await request(images.length ? 'write-images' : 'write', {original, post, images});
   const copy = recent();
   const prior = [...(copy?.prior || []), result.previous].slice(-30);
   result.posts.sort(latestFirst);

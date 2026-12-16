@@ -1,5 +1,9 @@
 # Blog publishing
 
+Choose **Image…** or paste a PNG, JPEG or WebP screenshot into the Markdown field. Change the alt text inside the brackets. Drag the preview corner to change width without stretching. The arrow keys adjust the focused handle. Readers can tap to enlarge. At phone widths, images set to 60% or more fill the column.
+
+Images stay in browser storage until publication. Published files live in `media/` and share one commit with the post. Deleting a post leaves the images in the repository. Input limit 20 MiB, output up to 2560 pixels on the long side, 3 MB per converted image and up to 12 new images totalling 8 MB per publication.
+
 Open [Blog](https://kh-xyz.github.io/Blog.html) and choose **Sign in with GitHub**. Author controls appear after sign-in. Choose **New post** or **Edit post**. Preview works while typing. The editor saves one draft per post and one new draft in this browser profile. Clearing site data removes drafts. Keep a separate copy of important work.
 
 - Markdown headings and paragraphs, inline `\(x\)`, displayed `\[x\]`, dollar delimiters, aligned equations and AMS commutative diagrams are supported. Keep each display together without blank lines. Shortcuts include `\RR`, `\CC`, `\ZZ` and `\NN`.
