@@ -1,11 +1,5 @@
 [
   {
-    "id": "cms-staging-check-72ae889",
-    "date": "2026-12-16",
-    "title": "CMS staging check 72ae889",
-    "body": "Stokes\n\n\\[\\int_M d\\omega = \\int_{\\partial M}\\omega\\]\n\nEdited on staging. \\(\\Delta+\\alpha\\)"
-  },
-  {
     "id": "test-post",
     "title": "Test post",
     "date": "2026-12-16",
