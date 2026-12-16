@@ -48,7 +48,7 @@ async function openTicket(key,origin,ticket) {
 }
 function github(token,path,data) {
   return fetch('https://api.github.com' + path,{
-    method:data ? 'PUT' : 'GET', redirect:'error',
+    method:data ? 'PUT' : 'GET', redirect:'manual',
     headers:{Authorization:'Bearer '+token,'User-Agent':'kh-xyz-blog','Content-Type':'application/json','Cache-Control':'no-cache'},
     body:data ? JSON.stringify(data) : undefined
   });
