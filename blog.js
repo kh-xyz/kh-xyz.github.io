@@ -2,6 +2,7 @@
 
 window.MathJax = {
   startup: { typeset: false },
+  chtml: { adaptiveCSS: false },
   loader: { load: ['ui/safe', '[tex]/amscd'] },
   tex: {
     packages: { '[+]': ['amscd'], '[-]': ['autoload', 'require'] },
@@ -14,12 +15,6 @@ const formatDate = date => new Intl.DateTimeFormat('en-GB', {
   day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
 }).format(new Date(date));
 const latestFirst = (a,b) => b.date.localeCompare(a.date);
-async function readPosts() {
-  const response = await fetch('posts.json', { cache: 'no-cache' });
-  if (!response.ok) throw Error('Could not load posts. Try reloading the page.');
-  return (await response.json()).sort(latestFirst);
-}
-
 const md = window.markdownit?.({ html: false, linkify: false });
 // Capture TeX before Markdown interprets backslashes, underscores or asterisks.
 const pairs = [['\\(', '\\)'], ['\\[', '\\]'], ['$$', '$$'], ['$', '$']];
