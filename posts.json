@@ -1,5 +1,11 @@
 [
   {
+    "id": "draft-test",
+    "date": "2026-12-16",
+    "title": "Draft test",
+    "body": "Draft test\n\n![Image](media/d98e1ad3f5574547671580351b1612b4.webp#width=45)\n\ndsadas \n\n"
+  },
+  {
     "id": "ai-and-the-future-of-mathematics",
     "date": "2026-12-16",
     "title": "My general thoughts on AI and the future of mathematics",
