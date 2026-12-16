@@ -2,7 +2,7 @@
 const live = 'https://kh-xyz.github.io';
 const test = 'https://kalle-blog-auth.kalle-aleksis-heinonen.workers.dev';
 const repo = 'kh-xyz/kh-xyz.github.io';
-const version = 'a79684cfef0a779805817767f4e432b58568430e';
+const version = 'de1b174b9bd8e009d1252164c3a0dce8d2531d2f';
 const utf8 = new TextEncoder();
 const decode = new TextDecoder();
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -14,13 +14,14 @@ function base64(data) {
 async function preview(path) {
   if (path === '/') return Response.redirect(test + '/Blog.html', 302);
   if (path === '/index.html') return Response.redirect(live + '/', 302);
-  if (!['/editor.html','/Blog.html','/editor.js','/cms.js','/blog.js','/reader.js',
+  const image = /^\/media\/[a-f0-9]{32}\.(webp|png)$/.test(path);
+  if (!image && !['/images.js','/editor.html','/Blog.html','/editor.js','/cms.js','/blog.js','/reader.js',
         '/styles/main.css','/styles/blog.css','/posts.json'].includes(path)) return new Response(null,{status:404});
-  const ref = path === '/posts.json' ? 'cms-test' : version;
+  const ref = image || path === '/posts.json' ? 'cms-test' : version;
   const data = await fetch('https://raw.githubusercontent.com/' + repo + '/' + ref + path);
-  const type = {html:'text/html',css:'text/css',js:'text/javascript',json:'application/json'}[path.split('.').pop()];
+  const type = {webp:'image/webp',png:'image/png',html:'text/html',css:'text/css',js:'text/javascript',json:'application/json'}[path.split('.').pop()];
   return new Response(data.body, {status:data.status, headers:{
-    'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY',
+    'Content-Type':image ? type : type+'; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY',
     'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'
   }});
 }
@@ -56,6 +57,58 @@ function github(token,path,data) {
   }
   return fetch('https://api.github.com' + path,options);
 }
+// Pin both files and the parent tree to the same commit. A non-fast-forward
+// update fails without changing the branch if another author wins the race.
+async function git(token, repo, path, body, method = 'POST') {
+  const options = {headers:{Authorization:'Bearer '+token,'User-Agent':'math-blog-cms'}};
+  if (body) {
+    options.headers['Content-Type'] = 'application/json';
+    options.method = method;
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch('https://api.github.com/repos/'+repo+'/git/'+path, options);
+  if (!response.ok) throw Object.assign(Error('Git request failed'), {gitStatus:response.status});
+  return response.json();
+}
+
+async function validateImages(images, post) {
+  if (!Array.isArray(images) || !images.length || images.length > 12 || typeof post?.body !== 'string') return false;
+  let total = 0;
+  const seen = new Set();
+  for (const {path,data} of images) {
+    if (typeof path !== 'string' || typeof data !== 'string' || data.length > 4000000 ||
+        !/^media\/[a-f0-9]{32}\.(webp|png)$/.test(path) || !post.body.includes(path) || seen.has(path)) return false;
+    seen.add(path);
+    let binary;
+    try { binary = bytes(data); } catch { return false; }
+    total += binary.length;
+    if (total > 8000000 || binary.length < 24) return false;
+    if (path.endsWith('.webp')) {
+      if (decode.decode(binary.slice(0,4)) !== 'RIFF' || decode.decode(binary.slice(8,12)) !== 'WEBP') return false;
+    } else if (binary.slice(0,8).join() !== '137,80,78,71,13,10,26,10') return false;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',binary));
+    const hash = Array.from(digest.slice(0,16), b => b.toString(16).padStart(2,'0')).join('');
+    if (path.slice(6,38) !== hash) return false;
+  }
+  return true;
+}
+
+async function publishImages(token,repo,ref,parent,file,data,images,message) {
+  const tree = [];
+  const folder = file.slice(0,file.lastIndexOf('/')+1);
+  const base = await git(token,repo,'commits/'+parent);
+  for (const image of images) {
+    const blob = await git(token,repo,'blobs',{content:image.data,encoding:'base64'});
+    tree.push({path:folder+image.path,type:'blob',mode:'100644',sha:blob.sha});
+  }
+  const archive = await git(token,repo,'blobs',{content:base64(data),encoding:'base64'});
+  tree.push({path:file,type:'blob',mode:'100644',sha:archive.sha});
+  const result = await git(token,repo,'trees',{base_tree:base.tree.sha,tree});
+  const commit = await git(token,repo,'commits',{tree:result.sha,parents:[parent],message});
+  await git(token,repo,'refs/'+ref,{sha:commit.sha,force:false},'PATCH');
+  return archive.sha;
+}
+
 export default {
   async fetch(request,env) {
     const {pathname} = new URL(request.url);
@@ -69,7 +122,7 @@ export default {
     const fail = (error,status=400) => reply({error},status);
     if (request.method === 'OPTIONS') return new Response(null,{status:204,headers});
     if (request.method !== 'POST' || request.headers.get('Content-Type') !== 'application/json' ||
-        !['/exchange','/read','/write'].includes(pathname)) return fail('Invalid request.');
+        !['/exchange','/read','/write','/write-images'].includes(pathname)) return fail('Invalid request.');
     if (!env.CLIENT_SECRET || !env.CLIENT_ID) return fail('Missing Worker configuration.',503);
     let step = 'validating the request';
     try {
@@ -100,9 +153,18 @@ export default {
       const token = await openTicket(key,origin,input.session);
       const expired = () => fail('Session expired. Sign in again before publishing.',401);
       if (!token) return expired();
-      const path = '/repos/'+repo+'/contents/posts.json';
+      const file = 'posts.json';
+      const path = '/repos/'+repo+'/contents/'+file;
+      const withImages = pathname === '/write-images';
+      const ref = 'heads/' + branch.split('/').map(encodeURIComponent).join('/');
+      let revision = branch;
+      if (withImages) {
+        step = 'checking the image attachments';
+        if (!await validateImages(input.images,input.post)) return fail('Invalid image, filename or attachment size.');
+        revision = (await git(token,repo,'ref/'+ref)).object.sha;
+      }
       step = 'reading the archive';
-      const source = await github(token,path+'?ref='+branch);
+      const source = await github(token,path+'?ref='+encodeURIComponent(revision));
       if (source.status === 401) return expired();
       if (!source.ok) return fail('GitHub could not load posts ('+source.status+').',source.status);
       const {content,sha} = await source.json();
@@ -127,14 +189,21 @@ export default {
       if (data.length > 1000000) return fail('Archive too large. Split the file before publishing.');
       const action = !post ? 'Delete' : original ? 'Update' : 'Publish';
       step = 'committing to GitHub';
-      const saved = await github(token,path,{branch,sha,content:base64(data),
-        message:action+' blog post: '+(post || original).title});
+      const message = action+' blog post: '+(post || original).title;
+      if (withImages) {
+        step = 'publishing images with the post';
+        const updated = await publishImages(token,repo,ref,revision,file,data,input.images,message);
+        return reply({posts:next,id,previous:sha,sha:updated});
+      }
+      const saved = await github(token,path,{branch,sha,content:base64(data),message});
       if (saved.status === 401) return expired();
       if (saved.status === 409) return fail('Newer commit detected. Reload and review before retrying.',409);
       if (!saved.ok) return fail('GitHub rejected the change ('+saved.status+'). Check repository access.',saved.status);
       const result = await saved.json();
       return reply({posts:next,id,previous:sha,sha:result.content.sha});
     } catch (error) {
+      if (error.gitStatus === 401) return fail('Session expired. Sign in again.',401);
+      if (error.gitStatus) return fail('GitHub rejected the image commit ('+error.gitStatus+'). Check for newer edits or branch restrictions.',error.gitStatus);
       const kind = error instanceof TypeError ? 'Type error' : error instanceof ReferenceError ? 'Reference error' : 'Worker error';
       return fail(kind+' while '+step+'. Check GitHub before retrying.',502);
     }
