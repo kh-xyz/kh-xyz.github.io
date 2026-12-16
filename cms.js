@@ -38,7 +38,13 @@ function expire() {
   notice = 'Session expired. Sign in again before publishing.';
   byId('message').textContent = notice;
 }
-if (session && session.expires <= Date.now()) expire();
+function scheduleExpiry() {
+  if (!session) return;
+  const left = session.expires - Date.now();
+  if (left <= 0) expire();
+  else setTimeout(scheduleExpiry, left);
+}
+scheduleExpiry();
 displayAuth();
 window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload();
@@ -77,6 +83,7 @@ async function finishLogin(query, pending) {
   if (!credentials.ticket) throw Error('Login failed. Please try again.');
   sessionStorage.setItem(sessionKey, JSON.stringify(credentials));
   session = credentials;
+  scheduleExpiry();
   displayAuth();
   notice = 'Signed in. Review your draft and press Publish to commit to ' + (testing ? 'cms-test.' : 'main.');
 }

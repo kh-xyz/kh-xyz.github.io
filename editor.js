@@ -164,9 +164,11 @@ async function start() {
   select(id);
   if (id && !choose.value) notice = 'This post no longer exists. You are editing a new post.';
   controls.forEach(el => el.disabled = false);
+  document.querySelector('main').inert = false;
   message(notice);
 }
 start().catch(error => {
+  document.querySelector('main').inert = false;
   byId('login').disabled = false;
   report(error);
 });
