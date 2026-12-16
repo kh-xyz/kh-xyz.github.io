@@ -48,8 +48,8 @@ async function openTicket(key,origin,ticket) {
 }
 function github(token,path,data) {
   return fetch('https://api.github.com' + path,{
-    method:data ? 'PUT' : 'GET', redirect:'error', cache:'no-store',
-    headers:{Authorization:'Bearer '+token,'User-Agent':'kh-xyz-blog','Content-Type':'application/json'},
+    method:data ? 'PUT' : 'GET', redirect:'error',
+    headers:{Authorization:'Bearer '+token,'User-Agent':'kh-xyz-blog','Content-Type':'application/json','Cache-Control':'no-cache'},
     body:data ? JSON.stringify(data) : undefined
   });
 }
@@ -68,6 +68,7 @@ export default {
     if (request.method !== 'POST' || request.headers.get('Content-Type') !== 'application/json' ||
         !['/exchange','/read','/write'].includes(pathname)) return fail('Invalid request.');
     if (!env.CLIENT_SECRET || !env.CLIENT_ID) return fail('Missing Worker configuration.',503);
+    let step = 'validating the request';
     try {
       const key = await keyFor(env.CLIENT_SECRET);
       const input = await request.json();
@@ -75,6 +76,7 @@ export default {
         const {code,verifier} = input;
         if (typeof code !== 'string' || !code || code.length > 256 ||
             typeof verifier !== 'string' || !/^[0-9a-f]{64}$/.test(verifier)) return fail('Invalid login.');
+        step = 'exchanging the login code';
         const exchange = await fetch('https://github.com/login/oauth/access_token',{
           method:'POST', headers:{Accept:'application/json','Content-Type':'application/json'},
           body:JSON.stringify({client_id:env.CLIENT_ID,client_secret:env.CLIENT_SECRET,
@@ -82,8 +84,10 @@ export default {
         });
         const {access_token,expires_in} = await exchange.json();
         if (!exchange.ok || !access_token) return fail('GitHub login failed. Try signing in again.',403);
+        step = 'checking your GitHub account';
         const user = await github(access_token,'/user');
         if (!user.ok || (await user.json()).id !== 138437225) return fail('Only kh-xyz can publish.',403);
+        step = 'starting your session';
         const expires = Date.now()+1000*Math.min(28800,expires_in || 28800);
         return reply({ticket:await seal(key,origin,access_token,expires),expires});
       }
@@ -91,6 +95,7 @@ export default {
       const expired = () => fail('Session expired. Sign in again before publishing.',401);
       if (!token) return expired();
       const path = '/repos/'+repo+'/contents/posts.json';
+      step = 'reading the archive';
       const source = await github(token,path+'?ref='+branch);
       if (source.status === 401) return expired();
       if (!source.ok) return fail('GitHub could not load posts ('+source.status+').',source.status);
@@ -115,6 +120,7 @@ export default {
       const data = utf8.encode(JSON.stringify(next,null,2)+'\n');
       if (data.length > 1000000) return fail('Archive too large. Split the file before publishing.');
       const action = !post ? 'Delete' : original ? 'Update' : 'Publish';
+      step = 'committing to GitHub';
       const saved = await github(token,path,{branch,sha,content:base64(data),
         message:action+' blog post: '+(post || original).title});
       if (saved.status === 401) return expired();
@@ -123,7 +129,7 @@ export default {
       const result = await saved.json();
       return reply({posts:next,id,previous:sha,sha:result.content.sha});
     } catch {
-      return fail('Could not confirm the result. Check GitHub before retrying.',502);
+      return fail('Worker error while '+step+'. Check GitHub before retrying.',502);
     }
   }
 };
