@@ -6,12 +6,6 @@
     "body": "## The generalized Stokes theorem\n\nLet \\(M\\) be a compact oriented smooth manifold\nof dimension \\(n\\) with boundary.\n\n**Theorem.** For every differential form\n\\(\\omega \\in \\Omega^{n-1}(M)\\), we have\n\n\\[\n\\int_M d\\omega = \\int_{\\partial M}\\omega.\n\\]\n\nIn particular, if \\(M\\) is closed, then\n\n\\[\n\\int_M d\\omega = 0.\n\\]\n\n## An aligned equation\n\n\\[\n\\begin{aligned}\n\\Delta &= dd^* + d^*d \\\\\n\\langle \\Delta\\omega,\\omega\\rangle\n&= \\|d\\omega\\|^2 + \\|d^*\\omega\\|^2.\n\\end{aligned}\n\\]"
   },
   {
-    "id": "test",
-    "title": "Test",
-    "date": "2026-12-16",
-    "body": "## The generalized Stokes theorem\n\nLet \\(M\\) be a compact oriented smooth manifold\nof dimension \\(n\\) with boundary.\n\n**Theorem.** For every differential form\n\\(\\omega \\in \\Omega^{n-1}(M)\\), we have\n\n\\[\n\\int_M d\\omega = \\int_{\\partial M}\\omega.\n\\]\n\nIn particular, if \\(M\\) is closed, then\n\n\\[\n\\int_M d\\omega = 0.\n\\]\n\n## An aligned equation\n\n\\[\n\\begin{aligned}\n\\Delta &= dd^* + d^*d \\\\\n\\langle \\Delta\\omega,\\omega\\rangle\n&= \\|d\\omega\\|^2 + \\|d^*\\omega\\|^2.\n\\end{aligned}\n\\]"
-  },
-  {
     "id": "ai-and-the-future-of-mathematics",
     "date": "2026-12-16",
     "title": "My general thoughts on AI and the future of mathematics",
