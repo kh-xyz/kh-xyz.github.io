@@ -114,6 +114,7 @@ async function readPosts() {
 }
 async function commit(original, post) {
   if (!session) throw Error('Sign in to GitHub first. No changes were published.');
+  if (typeof blogImages === 'undefined') throw Error('Reload the editor to finish updating. Nothing was published.');
   const images = await blogImages.attachments(post, original);
   const result = await request(images.length ? 'write-images' : 'write', {original, post, images});
   const copy = recent();
