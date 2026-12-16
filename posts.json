@@ -3,7 +3,7 @@
     "id": "draft-test",
     "date": "2026-12-16",
     "title": "Draft test",
-    "body": "Draft test\n\n\n\ndsadas \n\nThis follows from Stokes' theorem.\n\n\\footnote{See [the proof](https://example.org) for details.}\n\nThe space is compact.\\footnote{Here we assume \\(n \\geq 2\\).}"
+    "body": "Draft test\n\n\n\ndsadas \n\nThis follows from Stokes' theorem.\n\n\\footnote{See [the proof](https://example.org) for details.}\n\nThe space is compact.\\footnote{Here we assume \\(n \\geq 2\\).}\n\n![Image](media/b6dc47a704822cac65494c4409edacb8.webp#width=38&align=left \"a test image\")\n\n"
   },
   {
     "id": "ai-and-the-future-of-mathematics",
